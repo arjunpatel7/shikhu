@@ -112,3 +112,19 @@ def test_quiz_revalidates_golden_on_correct():
     ).fetchone()
     conn.close()
     assert (row["stale"], row["golden"], row["pending_revalidation"]) == (0, 1, 0)
+
+
+def test_quiz_accepts_uppercase_choices():
+    """Choices are displayed as A/B/C/D, so uppercase answers and prompts must be accepted."""
+    from shikhu.cli import app
+
+    ids = _insert_questions("fake.py", n=1)
+    result = runner.invoke(app, ["quiz", "--n", "1"], input="A\nG\nY\n")
+    assert result.exit_code == 0, result.output
+
+    conn = store._get_conn()
+    row = conn.execute(
+        "SELECT graded_correct, quality_flag, golden FROM questions WHERE id = ?", (ids[0],)
+    ).fetchone()
+    conn.close()
+    assert (row["graded_correct"], row["quality_flag"], row["golden"]) == (1, "good", 1)
