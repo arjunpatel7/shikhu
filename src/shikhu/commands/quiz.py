@@ -97,6 +97,7 @@ def _maybe_prompt_for_attribution(q):
             choices=choices,
             default="y",
             show_choices=True,
+            case_sensitive=False,
         )
         if ans == "y":
             set_attribution_user_label(label["id"], "confirmed")
@@ -198,7 +199,9 @@ def quiz(
         mark_presented(q["id"])  # stamp display time so answered_at - presented_at is derivable
 
         # Get answer
-        answer = Prompt.ask("Your answer", choices=["a", "b", "c", "d"], show_choices=True)
+        answer = Prompt.ask(
+            "Your answer", choices=["a", "b", "c", "d"], show_choices=True, case_sensitive=False
+        )
         answer_idx = ord(answer.lower()) - ord("a")
         user_answer = choices[answer_idx]
         correct = user_answer == expected
@@ -221,6 +224,7 @@ def quiz(
                     "  [yellow]Golden re-check[/yellow] — the file changed; does this still test understanding of it?",
                     choices=["y", "n"],
                     default="y",
+                    case_sensitive=False,
                 )
                 if keep == "y":
                     reinstate_golden(q["id"])
@@ -238,6 +242,7 @@ def quiz(
                 choices=["g", "b", "s"],
                 default="s",
                 show_choices=False,
+                case_sensitive=False,
             )
             if flag == "g":
                 flag_question(q["id"], quality_flag="good")
@@ -247,6 +252,7 @@ def quiz(
                         "  Would this question test someone's understanding of this file?",
                         choices=["y", "n"],
                         default="n",
+                        case_sensitive=False,
                     )
                     if rep == "y":
                         mark_golden(q["id"])
