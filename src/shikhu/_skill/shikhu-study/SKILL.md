@@ -46,7 +46,7 @@ The argument is `$ARGUMENTS`. Treat it as the path to study.
 Do these in parallel where possible:
 
 1. **Read the target file** with the `Read` tool — you'll walk through it.
-2. **Read `CLAUDE.md`** (if present) for project conventions.
+2. **Read `AGENTS.md` or `CLAUDE.md`** (if present) for project conventions.
 3. **Load cached summary + prior reviews** in one call:
    ```bash
    shikhu study-context "$ARGUMENTS"
@@ -94,11 +94,11 @@ If the user steers — "skip to X", "I want to understand Y" — follow their le
 When the user signals they're done (they say so, or the walk is complete):
 
 1. **Write a short agent summary** (3-5 sentences): what sections you covered, what the user seemed to grasp well, what was shaky, what they should revisit. This is the durable record that survives even if transcripts move.
-2. **Resolve the Claude Code transcript path** for this session. Claude Code encodes the cwd by replacing `/`, `_`, and `.` with `-`:
+2. **Resolve the transcript path (Claude Code only).** If you are running in Claude Code, resolve this session's transcript path (Claude Code encodes the cwd by replacing `/`, `_`, and `.` with `-`):
    ```bash
    ls -t ~/.claude/projects/$(pwd | tr '/_.' '-')/*.jsonl 2>/dev/null | head -1
    ```
-   (If this returns nothing, skip `--transcript`; the `agent_summary` alone is enough to keep the review record useful.)
+   If you are running in Antigravity or another harness (or if the command returns nothing), skip `--transcript` — the `agent_summary` alone is enough to keep the review record useful.
 3. **Close the review** with both pieces:
    ```bash
    shikhu log-review "$ARGUMENTS" --review-id <review_id> --summary "<your summary>" --transcript "<path or omit>"

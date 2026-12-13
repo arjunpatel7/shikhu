@@ -3,8 +3,11 @@
 The skill markdown is bundled in the package (src/shikhu/_skill/<name>/SKILL.md), so
 installing it requires the CLI to be present and keeps the two version-matched.
 Agents read skills from different locations: Claude Code uses `.claude/skills/`,
-while Codex/Cursor/OpenCode use the shared `.agents/skills/`. We install into
-whichever already exist in the target, falling back to both when none do.
+while Antigravity/Codex/Cursor/OpenCode use the shared `.agents/skills/` (and
+Antigravity global installs also read `~/.gemini/antigravity/skills/`). We always
+install into `.agents/skills/` out of the box, include `.claude/skills/` when
+`.claude/` exists or neither `.claude/` nor `.agents/` exists yet, and include
+`.gemini/antigravity/skills/` when `.gemini/antigravity/` exists.
 """
 
 from pathlib import Path
@@ -16,7 +19,8 @@ from shikhu.commands.utils import console
 # Marker dir that signals an agent is in use -> the skills dir to install into.
 AGENT_SKILL_DIRS = {
     ".claude": ".claude/skills",  # Claude Code
-    ".agents": ".agents/skills",  # Codex, Cursor, OpenCode, ... (shared convention)
+    ".agents": ".agents/skills",  # Antigravity, Codex, Cursor, OpenCode, ... (shared convention)
+    ".gemini/antigravity": ".gemini/antigravity/skills",  # Antigravity global (~/.gemini/antigravity)
 }
 
 _SKILL_ROOT = Path(__file__).parent.parent / "_skill"
@@ -32,13 +36,23 @@ def bundled_skills() -> dict[str, Path]:
 
 
 def _targets(base: Path) -> list[Path]:
-    """Skills dirs to install into under `base` (simple detect, else both)."""
-    detected = [
-        base / skills for marker, skills in AGENT_SKILL_DIRS.items() if (base / marker).is_dir()
-    ]
-    if detected:
-        return detected
-    return [base / skills for skills in AGENT_SKILL_DIRS.values()]
+    """Skills dirs to install into under `base`.
+
+    Always includes `.agents/skills` (Antigravity, Codex, Cursor, OpenCode).
+    Includes `.claude/skills` when `.claude/` exists or when neither `.claude/`
+    nor `.agents/` exists yet, and `.gemini/antigravity/skills` when
+    `.gemini/antigravity/` exists (e.g. `~/` on an Antigravity machine).
+    """
+    has_claude = (base / ".claude").is_dir()
+    has_agents = (base / ".agents").is_dir()
+
+    targets: list[Path] = []
+    if has_claude or not has_agents:
+        targets.append(base / AGENT_SKILL_DIRS[".claude"])
+    targets.append(base / AGENT_SKILL_DIRS[".agents"])
+    if (base / ".gemini" / "antigravity").is_dir():
+        targets.append(base / AGENT_SKILL_DIRS[".gemini/antigravity"])
+    return targets
 
 
 def install_skill_files(base: Path) -> list[Path]:

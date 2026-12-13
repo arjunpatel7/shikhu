@@ -1,7 +1,9 @@
 """Tests for `shikhu install-skill` and its detect-based placement.
 
-The skill must land in whichever agent dirs already exist, fall back to both
-when none do, and `shikhu init` must install it unless told not to.
+`.agents/skills/` is always installed out of the box (Antigravity, Codex, Cursor,
+OpenCode), `.claude/skills/` is installed when `.claude/` exists or neither
+`.claude/` nor `.agents/` exists, `.gemini/antigravity/skills/` is installed when
+`.gemini/antigravity/` exists, and `shikhu init` installs them unless told not to.
 """
 
 from shikhu.commands.install_skill import install_skill_files
@@ -17,15 +19,15 @@ def _all_paths(base, *agents):
     return {_skill_path(base, a, n) for a in agents for n in SKILLS}
 
 
-def test_installs_into_claude_when_only_claude_exists(tmp_path):
+def test_installs_into_claude_and_agents_when_only_claude_exists(tmp_path):
     (tmp_path / ".claude").mkdir()
 
     written = install_skill_files(tmp_path)
 
-    assert set(written) == _all_paths(tmp_path, ".claude")
+    assert set(written) == _all_paths(tmp_path, ".claude", ".agents")
     assert _skill_path(tmp_path, ".claude").read_text().startswith("---\nname: shikhu-study")
     assert (
-        _skill_path(tmp_path, ".claude", "shikhu-inquiry")
+        _skill_path(tmp_path, ".agents", "shikhu-inquiry")
         .read_text()
         .startswith("---\nname: shikhu-inquiry")
     )
@@ -43,6 +45,23 @@ def test_falls_back_to_both_when_no_agent_dir_exists(tmp_path):
     written = install_skill_files(tmp_path)
 
     assert set(written) == _all_paths(tmp_path, ".claude", ".agents")
+
+
+def test_installs_into_gemini_antigravity_when_dir_exists(tmp_path):
+    (tmp_path / ".agents").mkdir()
+    (tmp_path / ".gemini" / "antigravity").mkdir(parents=True)
+
+    written = install_skill_files(tmp_path)
+
+    assert set(written) == _all_paths(tmp_path, ".agents", ".gemini/antigravity")
+
+
+def test_installs_into_gemini_antigravity_with_defaults_when_no_claude_or_agents(tmp_path):
+    (tmp_path / ".gemini" / "antigravity").mkdir(parents=True)
+
+    written = install_skill_files(tmp_path)
+
+    assert set(written) == _all_paths(tmp_path, ".claude", ".agents", ".gemini/antigravity")
 
 
 def test_init_installs_the_skill(tmp_path, monkeypatch):
