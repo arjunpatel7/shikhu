@@ -74,9 +74,7 @@ def select_quiz_questions(
     elif since:
         if _changed_files is not None:
             scope = (
-                _changed_files(since)
-                if repo_root is None
-                else _changed_files(since, cwd=repo_root)
+                _changed_files(since) if repo_root is None else _changed_files(since, cwd=repo_root)
             )
         else:
             scope = resolve_changed_files(since, cwd=repo_root)

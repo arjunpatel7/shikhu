@@ -293,9 +293,7 @@ def test_cli_quiz_json_empty_returns_empty_list():
 
 def test_cli_answer_grades_and_accepts():
     [qid] = _insert_questions("beta.py", n=1)
-    result = runner.invoke(
-        app, ["answer", str(qid), "A", "--accept", "--respondent", "cli-bot"]
-    )
+    result = runner.invoke(app, ["answer", str(qid), "A", "--accept", "--respondent", "cli-bot"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
     assert data == {
