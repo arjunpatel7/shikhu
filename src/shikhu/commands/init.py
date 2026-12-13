@@ -111,7 +111,7 @@ def _offer_hook():
 def _ensure_gitignored():
     """Keep coverage.db (and .env) out of the user's git history.
 
-    coverage.db contains prompts harvested from local Claude Code transcripts,
+    coverage.db contains prompts harvested from local coding agent transcripts,
     so committing it would leak private conversation text."""
     gitignore = Path(".gitignore")
     content = gitignore.read_text() if gitignore.exists() else ""

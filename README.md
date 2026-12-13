@@ -68,7 +68,7 @@ More golden answers means more understanding of your codebase.
 **You'll need:**
 - Python 3.12+ and [uv](https://docs.astral.sh/uv/) (or pipx/pip)
 - An [OpenRouter API key](https://openrouter.ai/keys). A first run on a small repo costs about a cent. New OpenRouter accounts need a $5 minimum top-up.
-- A coding agent that supports skills: Claude Code, Codex, Cursor, OpenCode
+- A coding agent that supports skills: Claude Code, Antigravity, Codex, Cursor, OpenCode
 - Code in `.py`, `.js`, `.ts`, `.jsx`, `.tsx`, `.html` or `.css`. Other languages work with `--extensions` (see the [guide](https://github.com/arjunpatel7/shikhu/blob/main/docs/guide.md)).
 
 ### 1. Install and set up a repo
@@ -86,7 +86,9 @@ shikhu init
   (see [Ship with Shikhu](#ship-with-shikhu-include-shikhu-during-development)).
 
 It also creates `coverage.db` (gitignored), a `.quizignore`, and installs three skills for your
-agent: `/shikhu-inquiry`, `/shikhu-study` and `/shikhu`.
+agent into `.agents/skills/` (Antigravity, Codex, Cursor, OpenCode) and `.claude/skills/` (Claude Code):
+`/shikhu-inquiry`, `/shikhu-study` and `/shikhu`. You can also install the skills via
+[skills.sh](https://skills.sh) with `npx skills add arjunpatel7/shikhu`.
 
 ### 2a. An existing codebase
 

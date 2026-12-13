@@ -15,7 +15,7 @@ The full reference: every setup step in detail, all commands, how coverage works
 
 Prerequisites:
 - An **OpenRouter API key** (required). Shikhu calls models through [OpenRouter](https://openrouter.ai/); by default it uses OpenAI's GPT-6 Luna for question generation and summarization. Get a key at [openrouter.ai/keys](https://openrouter.ai/keys).
-- A **skill-compatible coding agent** like Claude Code, Codex, or Cursor (strongly recommended). The core loop — `refresh`, `quiz`, `coverage` — runs entirely in your terminal, but Shikhu really shines when paired with its skills (installed in step 2): `/shikhu-inquiry` banks the questions you ask about your code, and `/shikhu-study` turns "I don't get this file" into a guided walkthrough, *and* both feed your weak spots back into future quizzes.
+- A **skill-compatible coding agent** like Claude Code, Antigravity, Codex, or Cursor (strongly recommended). The core loop — `refresh`, `quiz`, `coverage` — runs entirely in your terminal, but Shikhu really shines when paired with its skills (installed in step 2): `/shikhu-inquiry` banks the questions you ask about your code, and `/shikhu-study` turns "I don't get this file" into a guided walkthrough, *and* both feed your weak spots back into future quizzes.
 
 ### 1. Install
 
@@ -37,10 +37,11 @@ shikhu init
 
 This creates the local database (`coverage.db`, added to your `.gitignore`), a `.quizignore` file (like `.gitignore`, but for quiz generation; list config or doc files you don't want quizzed on), and **installs the skills, `/shikhu-inquiry`, `/shikhu-study` and `/shikhu` (how to use shikhu itself), into your agent's skills directory**. Restart your agent if the skills don't show up right away.
 
-Skills go into `.claude/skills/` (Claude Code) and/or `.agents/skills/` (Codex, Cursor, OpenCode and others), whichever already exist in the repo, or both if neither does. A few related options:
+Skills install into `.agents/skills/` out of the box (Antigravity, Codex, Cursor, OpenCode and others), and into `.claude/skills/` for Claude Code (when `.claude/` exists or neither directory exists yet). A few related options:
 - `shikhu init --no-skill`: set up without installing the skills.
 - `shikhu install-skill`: install them later, or re-install after upgrading Shikhu so the skills match the CLI.
-- `shikhu install-skill --global`: install into your home directory so they're available in every project.
+- `shikhu install-skill --global`: install into your home directory (`~/.agents/skills/`, `~/.claude/skills/`, and `~/.gemini/antigravity/skills/` if present) so they're available in every project.
+- `npx skills add arjunpatel7/shikhu`: install the skills via [skills.sh](https://skills.sh) as an alternative to `shikhu install-skill`.
 
 ### 3. Let Shikhu index your code
 
