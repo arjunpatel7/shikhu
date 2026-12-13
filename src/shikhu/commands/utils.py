@@ -21,10 +21,24 @@ SMALL_FILE_LINES = 75  # non-blank lines
 SMALL_FILE_TARGET = 1
 
 
-def golden_target(path: str) -> int:
+class UnknownGitRefError(ValueError):
+    """Raised when a `--since` git ref does not resolve to a commit."""
+
+    def __init__(self, ref: str):
+        super().__init__(f"Unknown git ref for --since: {ref}")
+        self.ref = ref
+
+
+def _resolve_path(path: str, cwd: Path | str | None = None) -> str:
+    if cwd is None or os.path.isabs(path):
+        return path
+    return str(Path(cwd) / path)
+
+
+def golden_target(path: str, cwd: Path | str | None = None) -> int:
     """Golden questions `path` needs to count as covered: fewer for short files."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(_resolve_path(path, cwd), encoding="utf-8", errors="replace") as f:
             lines = sum(1 for line in f if line.strip())
     except OSError:
         return COVERED_THRESHOLD
@@ -60,76 +74,93 @@ def ensure_api_key() -> None:
     raise typer.Exit(code=1)
 
 
-def _git_lines(*args: str) -> list[str]:
-    result = subprocess.run(["git", *args], capture_output=True, text=True)
+def _git_lines(*args: str, cwd: Path | str | None = None) -> list[str]:
+    result = subprocess.run(["git", *args], capture_output=True, text=True, cwd=cwd)
     if result.returncode != 0:
         return []
     return [line for line in result.stdout.splitlines() if line]
 
 
-def changed_files(base: str, extensions: str = DEFAULT_EXTENSIONS) -> list[str]:
+def resolve_changed_files(
+    base: str,
+    extensions: str = DEFAULT_EXTENSIONS,
+    cwd: Path | str | None = None,
+) -> list[str]:
     """Trackable files changed on this branch since `base`, plus uncommitted edits.
 
     Uses the merge base (`base...HEAD`), so commits that landed on `base` after
-    branching don't count. Deleted files are excluded. Exits with an error if
-    `base` isn't a valid commit."""
+    branching don't count. Deleted files are excluded. Raises `UnknownGitRefError`
+    if `base` isn't a valid commit."""
     verify = subprocess.run(
         ["git", "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
         capture_output=True,
         text=True,
+        cwd=cwd,
     )
     if verify.returncode != 0:
+        raise UnknownGitRefError(base)
+
+    changed = set(_git_lines("diff", "--name-only", "--diff-filter=d", f"{base}...HEAD", cwd=cwd))
+    changed |= set(_git_lines("diff", "--name-only", "--diff-filter=d", "HEAD", cwd=cwd))
+    return [f for f in get_trackable_files(extensions, cwd=cwd) if f in changed]
+
+
+def changed_files(
+    base: str,
+    extensions: str = DEFAULT_EXTENSIONS,
+    cwd: Path | str | None = None,
+) -> list[str]:
+    """CLI wrapper around `resolve_changed_files` that exits with code 2 on an unknown ref."""
+    try:
+        return resolve_changed_files(base, extensions, cwd=cwd)
+    except UnknownGitRefError:
         console.print(f"[red]Unknown git ref for --since:[/red] [bold]{base}[/bold]")
-        raise typer.Exit(code=2)
-
-    changed = set(_git_lines("diff", "--name-only", "--diff-filter=d", f"{base}...HEAD"))
-    changed |= set(_git_lines("diff", "--name-only", "--diff-filter=d", "HEAD"))
-    return [f for f in get_trackable_files(extensions) if f in changed]
+        raise typer.Exit(code=2) from None
 
 
-def changed_line_counts(base: str) -> dict[str, int]:
+def changed_line_counts(base: str, cwd: Path | str | None = None) -> dict[str, int]:
     """{path: lines added + removed} on this branch since `base`, plus uncommitted edits.
 
     Measured from the merge base, like changed_files. Binary files count as 0."""
-    merge_base = _git_lines("merge-base", base, "HEAD")
+    merge_base = _git_lines("merge-base", base, "HEAD", cwd=cwd)
     if not merge_base:
         return {}
     counts = {}
-    for line in _git_lines("diff", "--numstat", "--no-renames", merge_base[0]):
+    for line in _git_lines("diff", "--numstat", "--no-renames", merge_base[0], cwd=cwd):
         added, removed, path = line.split("\t", 2)
         counts[path] = int(added) + int(removed) if added != "-" else 0
     return counts
 
 
-def branch_start(base: str) -> int:
+def branch_start(base: str, cwd: Path | str | None = None) -> int:
     """Unix time of the commit this branch forked from `base` at.
 
     Follows first parents, so merging `base` into the branch later doesn't move it. With no
     commits of its own yet, the branch starts at HEAD."""
-    own = _git_lines("rev-list", "--first-parent", f"{base}..HEAD")
-    fork = _git_lines("log", "-1", "--format=%ct", f"{own[-1]}^1" if own else "HEAD")
+    own = _git_lines("rev-list", "--first-parent", f"{base}..HEAD", cwd=cwd)
+    fork = _git_lines("log", "-1", "--format=%ct", f"{own[-1]}^1" if own else "HEAD", cwd=cwd)
     return int(fork[0]) if fork else 0
 
 
 MAX_DIFF_LINES = 400  # keeps the writer's prompt bounded on a rewrite
 
 
-def file_diff(base: str, path: str) -> str:
+def file_diff(base: str, path: str, cwd: Path | str | None = None) -> str:
     """What this branch changed in `path` since it left `base`, as a unified diff.
 
     Measured from the merge base and including uncommitted edits, like changed_line_counts.
     Empty when the file hasn't changed."""
-    merge_base = _git_lines("merge-base", base, "HEAD")
+    merge_base = _git_lines("merge-base", base, "HEAD", cwd=cwd)
     if not merge_base:
         return ""
-    lines = _git_lines("diff", "--no-renames", merge_base[0], "--", path)
+    lines = _git_lines("diff", "--no-renames", merge_base[0], "--", path, cwd=cwd)
     if len(lines) > MAX_DIFF_LINES:
         lines = [*lines[:MAX_DIFF_LINES], f"... ({len(lines) - MAX_DIFF_LINES} more lines)"]
     return "\n".join(lines)
 
 
-def _quizignore_patterns(path: Path | None = None) -> list[str]:
-    ignore_path = path or Path(".quizignore")
+def _quizignore_patterns(path: Path | None = None, cwd: Path | str | None = None) -> list[str]:
+    ignore_path = path or (Path(cwd) / ".quizignore" if cwd is not None else Path(".quizignore"))
     if not ignore_path.exists():
         return []
     lines = (line.strip() for line in ignore_path.read_text().splitlines())
@@ -145,13 +176,14 @@ def _quizignored(f: str, patterns: list[str]) -> bool:
     return False
 
 
-def _has_content(path: str) -> bool:
+def _has_content(path: str, cwd: Path | str | None = None) -> bool:
     """False for an empty or whitespace-only file, like a bare __init__.py: there's nothing in
     it to ask about, so counting it would hold coverage below 100% forever."""
+    full_path = _resolve_path(path, cwd)
     try:
-        if os.path.getsize(path) > 256:
+        if os.path.getsize(full_path) > 256:
             return True
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(full_path, encoding="utf-8", errors="replace") as f:
             return bool(f.read().strip())
     except OSError:
         return True  # tracked but missing from disk: leave it to the caller, as before
@@ -160,40 +192,47 @@ def _has_content(path: str) -> bool:
 def get_trackable_files(
     extensions: str = DEFAULT_EXTENSIONS,
     quizignore_path: Path | None = None,
+    cwd: Path | str | None = None,
 ) -> list[str]:
     """Return repo files filtered by extensions and .quizignore, minus empty files."""
-    result = subprocess.run(["git", "ls-files"], capture_output=True, text=True)
+    result = subprocess.run(["git", "ls-files"], capture_output=True, text=True, cwd=cwd)
     if result.returncode != 0:
         return []
 
     ext_set = set(extensions.split(","))
-    patterns = _quizignore_patterns(quizignore_path)
+    patterns = _quizignore_patterns(quizignore_path, cwd=cwd)
     return [
         f
         for f in result.stdout.strip().split("\n")
         if f
         and any(f.endswith(ext) for ext in ext_set)
         and not _quizignored(f, patterns)
-        and _has_content(f)
+        and _has_content(f, cwd=cwd)
     ]
 
 
-def no_trackable_files_hint(extensions: str = DEFAULT_EXTENSIONS) -> str:
+def no_trackable_files_hint(
+    extensions: str = DEFAULT_EXTENSIONS, cwd: Path | str | None = None
+) -> str:
     """Why get_trackable_files() found nothing, and the exact next step.
 
     Says what was looked at, what was wrong and what to run, so someone (or an agent) with no
     other context can fix it."""
-    if not _git_lines("rev-parse", "--is-inside-work-tree"):
+    if not _git_lines("rev-parse", "--is-inside-work-tree", cwd=cwd):
         return (
             "No trackable files: this folder isn't a git repository, and shikhu only reads files "
             "git knows about. Run shikhu inside your repo, or start one: `git init`, then "
             "`git add` your code."
         )
     ext_set = set(extensions.split(","))
-    patterns = _quizignore_patterns()
+    patterns = _quizignore_patterns(cwd=cwd)
 
     def matching(*args: str) -> list[str]:
-        return [f for f in _git_lines("ls-files", *args) if any(f.endswith(e) for e in ext_set)]
+        return [
+            f
+            for f in _git_lines("ls-files", *args, cwd=cwd)
+            if any(f.endswith(e) for e in ext_set)
+        ]
 
     tracked = matching()
     if tracked:

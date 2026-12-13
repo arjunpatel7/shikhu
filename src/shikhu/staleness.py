@@ -10,7 +10,9 @@ are marked stale. No git dependency required.
 
 import ast
 import hashlib
+import os
 import subprocess
+from pathlib import Path
 
 from shikhu.store import _get_conn, get_current_git_hash
 
@@ -94,7 +96,13 @@ def pin_commit(filepath: str, content_hash: str | None) -> str | None:
     return get_current_git_hash()
 
 
-def mark_stale_questions() -> int:
+def _resolve_disk_path(filepath: str, repo_root: Path | str | None) -> str:
+    if repo_root is None or os.path.isabs(filepath):
+        return filepath
+    return str(Path(repo_root) / filepath)
+
+
+def mark_stale_questions(repo_root: Path | str | None = None) -> int:
     """Check all files with questions and mark questions stale if content changed.
 
     For each file that has non-stale questions and a stored content_hash:
@@ -109,7 +117,7 @@ def mark_stale_questions() -> int:
 
     Returns the number of questions marked stale.
     """
-    conn = _get_conn()
+    conn = _get_conn(repo_root=repo_root)
 
     unbaselined = conn.execute("""
         SELECT f.id, f.filepath
@@ -119,7 +127,7 @@ def mark_stale_questions() -> int:
                     WHERE l.file_path = f.filepath AND q.stale = FALSE)
     """).fetchall()
     for file in unbaselined:
-        current_hash = compute_file_hash(file["filepath"])
+        current_hash = compute_file_hash(_resolve_disk_path(file["filepath"], repo_root))
         if current_hash is not None:
             conn.execute(
                 "UPDATE files SET content_hash = ?, last_updated = CURRENT_TIMESTAMP WHERE id = ?",
@@ -137,7 +145,7 @@ def mark_stale_questions() -> int:
     stale_count = 0
 
     for file in files:
-        current_hash = compute_file_hash(file["filepath"])
+        current_hash = compute_file_hash(_resolve_disk_path(file["filepath"], repo_root))
 
         if current_hash == file["content_hash"]:
             continue

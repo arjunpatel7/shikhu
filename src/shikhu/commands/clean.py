@@ -5,13 +5,13 @@ import os
 import typer
 from rich.prompt import Prompt
 
+from shikhu import store
 from shikhu.commands.utils import console
-from shikhu.store import DB_PATH
 
 
 def clean(yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompt.")):
     """Delete the coverage database."""
-    db = DB_PATH
+    db = store.get_db_path()
     if not os.path.exists(db):
         console.print("[dim]No database found.[/dim]")
         return

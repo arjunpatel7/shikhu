@@ -4,6 +4,7 @@ from importlib.metadata import version as _pkg_version
 
 import typer
 
+from shikhu.commands.answer import answer
 from shikhu.commands.clean import clean
 from shikhu.commands.coverage import coverage
 from shikhu.commands.generate_from_study import generate_from_study
@@ -40,6 +41,7 @@ app.command()(init)
 app.command("install-skill")(install_skill)
 app.command("install-hook")(install_hook)
 app.command()(quiz)
+app.command()(answer)
 app.command()(coverage)
 app.command("map")(map_)
 app.command()(clean)
