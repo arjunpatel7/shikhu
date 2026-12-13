@@ -7,28 +7,18 @@ from rich.panel import Panel
 from rich.prompt import Prompt
 from rich.rule import Rule
 
+from shikhu import service
 from shikhu.commands.utils import (
-    LARGE_CHANGE_LINES,
-    branch_start,
+    UnknownGitRefError,
     changed_files,
-    changed_line_counts,
     console,
     get_trackable_files,
 )
 from shikhu.staleness import mark_stale_questions
 from shikhu.store import (
-    discard_revalidation,
-    flag_question,
     get_attribution_label,
-    get_question_files,
-    get_revalidation_questions,
     get_seed_texts,
-    get_unasked_questions,
-    grade_question,
-    init_db,
-    mark_golden,
     mark_presented,
-    reinstate_golden,
     set_attribution_user_label,
 )
 
@@ -97,7 +87,8 @@ def _maybe_prompt_for_attribution(q):
             choices=choices,
             default="y",
             show_choices=True,
-        )
+            case_sensitive=False,
+        ).lower()
         if ans == "y":
             set_attribution_user_label(label["id"], "confirmed")
         elif ans == "n":
@@ -112,40 +103,54 @@ def quiz(
     since: str = typer.Option(
         None, "--since", help="Only quiz on files changed since this git ref (e.g. main)."
     ),
+    as_json: bool = typer.Option(
+        False,
+        "--json",
+        help="Output selected questions as JSON without interactive prompts.",
+    ),
 ):
     """Take a quiz on your codebase."""
     if file and since:
         raise typer.BadParameter("Use --file or --since, not both.")
-    init_db()
-    # Local and free: stale edited files first so their goldens come up for re-validation.
-    mark_stale_questions()
 
-    scope: list[str] | None = None
-    if file:
-        scope = [file]
-    elif since:
-        scope = changed_files(since)
-        if not scope:
-            console.print(f"\nNo changed trackable files since [bold]{since}[/bold].\n")
-            return
+    had_changed_files = True
 
-    questions: list[dict] = []
-    if since:
-        # For a file changed a lot, the push gate only counts questions written since the branch
-        # started, so one of those comes first: otherwise re-checks can fill every slot.
-        lines, start = changed_line_counts(since), branch_start(since)
-        for path in scope or []:
-            if lines.get(path, 0) > LARGE_CHANGE_LINES and len(questions) < n:
-                new = get_unasked_questions(limit=1, file_paths=[path], created_since=start)
-                questions += [q for q in new if q["id"] not in {x["id"] for x in questions}]
-    # Then re-validation questions (goldens whose file changed), then fresh ones.
-    for pick in (get_revalidation_questions, get_unasked_questions):
-        if len(questions) < n:
-            seen = {q["id"] for q in questions}
-            more = pick(limit=n, file_paths=scope)
-            questions += [q for q in more if q["id"] not in seen][: n - len(questions)]
+    def _changed_files_hook(ref: str) -> list[str]:
+        nonlocal had_changed_files
+        files = changed_files(ref)
+        if not files:
+            had_changed_files = False
+        return files
+
+    try:
+        questions = service.select_quiz_questions(
+            n=n,
+            file=file,
+            since=since,
+            _changed_files=_changed_files_hook if since else None,
+            _mark_stale=mark_stale_questions,
+        )
+    except UnknownGitRefError as exc:
+        console.print(f"[red]Unknown git ref for --since:[/red] [bold]{exc.ref}[/bold]")
+        raise typer.Exit(code=2) from None
+
+    if as_json:
+        payload = [
+            {
+                "id": q["id"],
+                "file_path": q["file_path"],
+                "question_text": q["question_text"],
+                "choices": q["choices"],
+            }
+            for q in questions
+        ]
+        typer.echo(json.dumps(payload))
+        return
 
     if not questions:
+        if since and not had_changed_files:
+            console.print(f"\nNo changed trackable files since [bold]{since}[/bold].\n")
+            return
         console.print()
         if since:
             console.print(
@@ -177,10 +182,8 @@ def quiz(
     console.print(Rule(f"[bold]Quiz — {total} question{'s' if total != 1 else ''}[/bold]"))
     console.print()
 
-    files_by_q = get_question_files([q["id"] for q in questions])
     for i, q in enumerate(questions, 1):
-        choices = json.loads(q["choices"]) if isinstance(q["choices"], str) else q["choices"]
-        expected = q["expected_answer"]
+        choices = q["choices"]
 
         # Show seed context (if this question was seeded by /shikhu-study questions)
         _show_seed_context(q)
@@ -191,17 +194,22 @@ def quiz(
             Panel(
                 f"{q['question_text']}\n\n{choice_text}",
                 title=f"[bold]{i}[/bold] of {total}",
-                subtitle=f"[dim]{' + '.join(files_by_q.get(q['id'], [q['file_path']]))}[/dim]",
+                subtitle=f"[dim]{' + '.join(q.get('files') or [q['file_path']])}[/dim]",
                 border_style="cyan",
             )
         )
         mark_presented(q["id"])  # stamp display time so answered_at - presented_at is derivable
 
-        # Get answer
-        answer = Prompt.ask("Your answer", choices=["a", "b", "c", "d"], show_choices=True)
-        answer_idx = ord(answer.lower()) - ord("a")
-        user_answer = choices[answer_idx]
-        correct = user_answer == expected
+        # Get answer (case-insensitive)
+        answer = Prompt.ask(
+            "Your answer",
+            choices=["a", "b", "c", "d"],
+            show_choices=True,
+            case_sensitive=False,
+        ).lower()
+        result = service.record_quiz_answer(q["id"], answer)
+        correct = result["correct"]
+        expected = result["expected_answer"]
 
         if correct:
             score += 1
@@ -212,8 +220,6 @@ def quiz(
                 f"  [bold red]Wrong.[/bold red] Answer was [bold]{correct_letter}[/bold]) {expected}"
             )
 
-        grade_question(q["id"], user_answer=user_answer, correct=correct)
-
         if q.get("pending_revalidation"):
             # Re-validation: a golden whose file changed. Re-earn it or retire it.
             if correct:
@@ -221,15 +227,25 @@ def quiz(
                     "  [yellow]Golden re-check[/yellow] — the file changed; does this still test understanding of it?",
                     choices=["y", "n"],
                     default="y",
-                )
+                    case_sensitive=False,
+                ).lower()
                 if keep == "y":
-                    reinstate_golden(q["id"])
+                    service.apply_question_feedback(
+                        q["id"],
+                        correct=True,
+                        pending_revalidation=True,
+                        accept=True,
+                    )
                     console.print("  [bold yellow]Golden re-validated![/bold yellow]")
                 else:
-                    discard_revalidation(q["id"])
+                    service.apply_question_feedback(
+                        q["id"],
+                        correct=True,
+                        pending_revalidation=True,
+                        reject=True,
+                    )
                     console.print("  [dim]Golden retired.[/dim]")
             else:
-                discard_revalidation(q["id"])
                 console.print("  [dim]Golden retired (answered incorrectly).[/dim]")
         else:
             # Quality flag
@@ -238,19 +254,27 @@ def quiz(
                 choices=["g", "b", "s"],
                 default="s",
                 show_choices=False,
-            )
+                case_sensitive=False,
+            ).lower()
             if flag == "g":
-                flag_question(q["id"], quality_flag="good")
-                # Golden question check — only if correct + good
+                promote = False
                 if correct:
                     rep = Prompt.ask(
                         "  Would this question test someone's understanding of this file?",
                         choices=["y", "n"],
                         default="n",
-                    )
-                    if rep == "y":
-                        mark_golden(q["id"])
-                        console.print("  [bold yellow]Golden question![/bold yellow]")
+                        case_sensitive=False,
+                    ).lower()
+                    promote = rep == "y"
+                service.apply_question_feedback(
+                    q["id"],
+                    correct=correct,
+                    pending_revalidation=False,
+                    accept=True,
+                    promote_golden=promote,
+                )
+                if promote:
+                    console.print("  [bold yellow]Golden question![/bold yellow]")
             elif flag == "b":
                 # Without a reason, "the question is flawed" and "I got it wrong" look the same.
                 note = Prompt.ask(
@@ -258,7 +282,13 @@ def quiz(
                     default="",
                     show_default=False,
                 )
-                flag_question(q["id"], quality_flag="bad", quality_note=note.strip())
+                service.apply_question_feedback(
+                    q["id"],
+                    correct=correct,
+                    pending_revalidation=False,
+                    reject=True,
+                    quality_note=note,
+                )
 
         # Active-learning: confirm/correct low-confidence seed attributions (dormant for /shikhu-study seeds)
         _maybe_prompt_for_attribution(q)

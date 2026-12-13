@@ -22,8 +22,24 @@ import os
 import sqlite3
 import subprocess
 from contextlib import contextmanager
+from pathlib import Path
 
-DB_PATH = os.path.join(os.getcwd(), "coverage.db")
+DB_PATH: str | None = None
+
+
+def get_db_path(repo_root: Path | str | None = None) -> str:
+    """Resolve the SQLite database path.
+
+    Priority:
+    1. Explicit ``repo_root`` -> ``<repo_root>/coverage.db``
+    2. Explicit ``store.DB_PATH`` override (e.g. test fixtures)
+    3. Dynamic ``<cwd>/coverage.db``
+    """
+    if repo_root is not None:
+        return str(Path(repo_root) / "coverage.db")
+    if DB_PATH is not None:
+        return str(DB_PATH)
+    return os.path.join(os.getcwd(), "coverage.db")
 
 # Quiz sampling bias: lower weight = higher pick probability (sorts earlier on RANDOM*weight).
 SEED_BIAS_RECENT_DAYS = 14
@@ -67,17 +83,24 @@ RENAMES = [
 # --- Connection / schema ---
 
 
-def _get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
+def _get_conn(
+    repo_root: Path | str | None = None,
+    db_path: Path | str | None = None,
+) -> sqlite3.Connection:
+    path = str(db_path) if db_path is not None else get_db_path(repo_root)
+    conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
 @contextmanager
-def _conn():
+def _conn(
+    repo_root: Path | str | None = None,
+    db_path: Path | str | None = None,
+):
     """Open a connection with FK + Row factory; commit on success, rollback on exception, always close."""
-    c = _get_conn()
+    c = _get_conn(repo_root=repo_root, db_path=db_path)
     try:
         yield c
         c.commit()
@@ -88,8 +111,8 @@ def _conn():
         c.close()
 
 
-def init_db():
-    with _conn() as conn:
+def init_db(repo_root: Path | str | None = None):
+    with _conn(repo_root=repo_root) as conn:
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -388,12 +411,24 @@ def insert_questions(
     return ids
 
 
-def get_question_files(question_ids: list[int]) -> dict[int, list[str]]:
+def get_question(question_id: int, repo_root: Path | str | None = None) -> dict | None:
+    """Fetch a single question row by id, or None if it does not exist."""
+    with _conn(repo_root=repo_root) as conn:
+        row = conn.execute(
+            "SELECT * FROM questions WHERE id = ?",
+            (question_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_question_files(
+    question_ids: list[int], repo_root: Path | str | None = None
+) -> dict[int, list[str]]:
     """{question_id: every file it touches, lead file first} — for showing cross-file questions."""
     if not question_ids:
         return {}
     marks = ",".join("?" * len(question_ids))
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         rows = conn.execute(
             f"SELECT q.id, q.file_path AS lead, f.file_path AS extra FROM questions q "
             f"LEFT JOIN question_files f ON f.question_id = q.id WHERE q.id IN ({marks}) "
@@ -439,19 +474,22 @@ def _paths_filter(file_paths: list[str] | None) -> tuple[str, tuple]:
 
 
 def get_unasked_questions(
-    limit: int = 10, file_paths: list[str] | None = None, created_since: int | None = None
+    limit: int = 10,
+    file_paths: list[str] | None = None,
+    created_since: int | None = None,
+    repo_root: Path | str | None = None,
 ) -> list[dict]:
     """Get unasked questions, optionally restricted to file_paths.
 
     A single file returns its questions in biased order; otherwise one biased-random
     question per file is picked, then biased-shuffled across files and limited. With
     created_since (unix time), only questions created at or after it."""
-    cols = "id, file_path, question_text, choices, expected_answer, line_start, line_end, seed_query_ids, seed_query_source"
+    cols = "id, file_path, question_text, choices, expected_answer, line_start, line_end, seed_query_ids, seed_query_source, pending_revalidation, stale"
     scope, params = _paths_filter(file_paths)
     if created_since is not None:
         scope += " AND CAST(strftime('%s', created_at) AS INTEGER) >= ?"
         params = (*params, created_since)
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         if file_paths is not None and len(file_paths) == 1:
             rows = conn.execute(
                 f"""
@@ -485,22 +523,28 @@ def get_unasked_questions(
     return [dict(r) for r in rows]
 
 
-def mark_presented(question_id: int):
+def mark_presented(question_id: int, repo_root: Path | str | None = None):
     """Stamp presented_at when a question is displayed (before the user answers)."""
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         conn.execute(
             "UPDATE questions SET presented_at = CURRENT_TIMESTAMP WHERE id = ?",
             (question_id,),
         )
 
 
-def grade_question(question_id: int, user_answer: str, correct: bool):
+def grade_question(
+    question_id: int,
+    user_answer: str,
+    correct: bool,
+    respondent: str = "human",
+    repo_root: Path | str | None = None,
+):
     """Record the user's answer and grade for a question.
 
-    Updates the question's latest-answer columns (what coverage reads) AND appends a human
+    Updates the question's latest-answer columns (what coverage reads) AND appends an
     attempt, because those columns are overwritten by every re-answer and keep no history.
     Both happen in one transaction: a second connection would block on this one's write lock."""
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         conn.execute(
             "UPDATE questions SET answered_at = CURRENT_TIMESTAMP, user_answer = ?, graded_correct = ? WHERE id = ?",
             (user_answer, correct, question_id),
@@ -508,7 +552,7 @@ def grade_question(question_id: int, user_answer: str, correct: bool):
         _insert_attempt(
             conn,
             question_id,
-            "human",
+            respondent,
             "choice",
             answer_text=user_answer,
             correct=correct,
@@ -516,13 +560,15 @@ def grade_question(question_id: int, user_answer: str, correct: bool):
         )
 
 
-def mark_golden(question_id: int):
+def mark_golden(question_id: int, repo_root: Path | str | None = None):
     """Mark a question as golden (validated + representative)."""
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         conn.execute("UPDATE questions SET golden = TRUE WHERE id = ?", (question_id,))
 
 
-def get_golden_counts(created_since: int | None = None) -> dict[str, int]:
+def get_golden_counts(
+    created_since: int | None = None, repo_root: Path | str | None = None
+) -> dict[str, int]:
     """Return {file_path: count} of golden non-stale questions per file.
 
     With created_since (unix time), only questions created at or after it count."""
@@ -530,7 +576,7 @@ def get_golden_counts(created_since: int | None = None) -> dict[str, int]:
     if created_since is not None:
         since_sql = " AND CAST(strftime('%s', q.created_at) AS INTEGER) >= ?"
         params = (created_since,)
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         rows = conn.execute(
             "SELECT l.file_path, COUNT(*) as cnt FROM questions q "
             "JOIN question_links l ON l.question_id = q.id "
@@ -540,7 +586,11 @@ def get_golden_counts(created_since: int | None = None) -> dict[str, int]:
     return {row["file_path"]: row["cnt"] for row in rows}
 
 
-def get_revalidation_questions(limit: int = 10, file_paths: list[str] | None = None) -> list[dict]:
+def get_revalidation_questions(
+    limit: int = 10,
+    file_paths: list[str] | None = None,
+    repo_root: Path | str | None = None,
+) -> list[dict]:
     """Golden questions whose file changed, awaiting re-validation.
 
     These are surfaced first in the quiz so the user can re-earn (or retire)
@@ -548,10 +598,10 @@ def get_revalidation_questions(limit: int = 10, file_paths: list[str] | None = N
     """
     cols = (
         "id, file_path, question_text, choices, expected_answer, line_start, "
-        "line_end, seed_query_ids, seed_query_source, pending_revalidation"
+        "line_end, seed_query_ids, seed_query_source, pending_revalidation, stale"
     )
     scope, params = _paths_filter(file_paths)
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         rows = conn.execute(
             f"SELECT {cols} FROM questions "
             f"WHERE pending_revalidation = TRUE{scope} ORDER BY id LIMIT ?",
@@ -560,18 +610,18 @@ def get_revalidation_questions(limit: int = 10, file_paths: list[str] | None = N
     return [dict(r) for r in rows]
 
 
-def reinstate_golden(question_id: int):
+def reinstate_golden(question_id: int, repo_root: Path | str | None = None):
     """Re-validated: clear stale + pending flag, keep golden so it counts again."""
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         conn.execute(
             "UPDATE questions SET stale = FALSE, pending_revalidation = FALSE WHERE id = ?",
             (question_id,),
         )
 
 
-def discard_revalidation(question_id: int):
+def discard_revalidation(question_id: int, repo_root: Path | str | None = None):
     """Failed re-validation: drop golden status and clear the pending flag (stays stale)."""
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         conn.execute(
             "UPDATE questions SET golden = FALSE, pending_revalidation = FALSE WHERE id = ?",
             (question_id,),
@@ -579,10 +629,14 @@ def discard_revalidation(question_id: int):
 
 
 def flag_question(
-    question_id: int, quality_flag: str, quality_note: str = "", reject_reason: str = ""
+    question_id: int,
+    quality_flag: str,
+    quality_note: str = "",
+    reject_reason: str = "",
+    repo_root: Path | str | None = None,
 ):
     """Flag a question as good or bad with an optional note and rejection reason."""
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         conn.execute(
             "UPDATE questions SET quality_flag = ?, quality_note = ?, reject_reason = ? WHERE id = ?",
             (quality_flag, quality_note, reject_reason, question_id),
@@ -656,6 +710,7 @@ def insert_attempt(
     run_id: str | None = None,
     meta: dict | None = None,
     error: str | None = None,
+    repo_root: Path | str | None = None,
 ) -> int:
     """Record one answer. Returns the attempt id.
 
@@ -668,7 +723,7 @@ def insert_attempt(
     meta        free-form run stats (tokens, cost, tool calls, seconds) stored as JSON.
     error       set when the respondent failed to produce an answer; such an attempt is wrong
                 but should be reported separately from a wrong answer."""
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         return _insert_attempt(
             conn,
             question_id,
@@ -689,6 +744,7 @@ def get_attempts(
     question_id: int | None = None,
     respondent: str | None = None,
     run_id: str | None = None,
+    repo_root: Path | str | None = None,
 ) -> list[dict]:
     """Attempts, oldest first, optionally narrowed by question, respondent or run."""
     clauses, args = [], []
@@ -701,7 +757,7 @@ def get_attempts(
             clauses.append(f"{column} = ?")
             args.append(value)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    with _conn() as conn:
+    with _conn(repo_root=repo_root) as conn:
         rows = conn.execute(
             f"SELECT * FROM attempts {where} ORDER BY answered_at, id", args
         ).fetchall()

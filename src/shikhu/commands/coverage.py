@@ -4,22 +4,20 @@ import typer
 from rich.panel import Panel
 from rich.table import Table
 
+from shikhu import service
 from shikhu.commands.utils import (
     COVERED_THRESHOLD,
     DEFAULT_EXTENSIONS,
     LARGE_CHANGE_LINES,
     SMALL_FILE_LINES,
     SMALL_FILE_TARGET,
-    branch_start,
+    UnknownGitRefError,
     changed_files,
-    changed_line_counts,
     console,
     get_trackable_files,
-    golden_target,
     no_trackable_files_hint,
 )
 from shikhu.staleness import mark_stale_questions
-from shikhu.store import get_golden_counts, init_db
 from shikhu.update_check import print_update_nudge, start_update_check
 
 
@@ -46,60 +44,45 @@ def coverage(
 ):
     """Print a knowledge-coverage report."""
     start_update_check()
-    init_db()
-    # Local and free: a file edited since the last refresh shouldn't still read as covered.
-    mark_stale_questions()
     # One bar for every file when asked for (--min, or 1 for --check); otherwise each file's own.
     override = min_golden if min_golden is not None else (1 if check else None)
 
-    if since:
-        trackable = changed_files(since, extensions)
-        if not trackable:
+    try:
+        report = service.compute_coverage(
+            since=since,
+            extensions=extensions,
+            min_goldens=override,
+            _get_trackable_files=get_trackable_files,
+            _changed_files=changed_files,
+            _mark_stale=mark_stale_questions,
+        )
+    except UnknownGitRefError as exc:
+        console.print(f"[red]Unknown git ref for --since:[/red] [bold]{exc.ref}[/bold]")
+        raise typer.Exit(code=2) from None
+
+    files = report["files"]
+    if not files:
+        if since:
             console.print(f"No changed trackable files since [bold]{since}[/bold].")
-            return
-    else:
-        trackable = get_trackable_files(extensions)
-        if not trackable:
-            console.print(no_trackable_files_hint(extensions))
-            return
-
-    golden_map = get_golden_counts()
-    # On a branch, a file you really changed needs goldens on questions written since the branch
-    # started: re-checking an older question shows you knew the old code, not the change.
-    large = []
-    if since:
-        lines = changed_line_counts(since)
-        large = sorted(f for f in trackable if lines.get(f, 0) > LARGE_CHANGE_LINES)
-        if large:
-            new_golden = get_golden_counts(created_since=branch_start(since))
-            golden_map = {**golden_map, **{f: new_golden.get(f, 0) for f in large}}
-    target = {f: override if override is not None else golden_target(f) for f in trackable}
-
-    fully_covered = []
-    partial = []
-    no_coverage = []
-
-    for f in trackable:
-        golden = golden_map.get(f, 0)
-        if golden >= target[f]:
-            fully_covered.append((f, golden))
-        elif golden > 0:
-            partial.append((f, golden))
         else:
-            no_coverage.append(f)
+            console.print(no_trackable_files_hint(extensions))
+        return
 
-    total = len(trackable)
-    fully_pct = (len(fully_covered) / total * 100) if total else 0
+    fully_covered = [(r["file_path"], r["golden"], r["target"]) for r in files if r["status"] == "covered"]
+    partial = [(r["file_path"], r["golden"], r["target"]) for r in files if r["status"] == "partial"]
+    no_coverage = [r["file_path"] for r in files if r["status"] == "none"]
+    large = report["large_files"]
+    summary = report["summary"]
 
     # Header
     console.print()
     console.print(
         Panel(
-            f"[bold]{len(fully_covered)}[/bold]/{total} {'changed ' if since else ''}files fully covered  |  "
-            f"[yellow]{len(partial)}[/yellow] in progress  |  "
-            f"[dim]{len(no_coverage)}[/dim] not started",
+            f"[bold]{summary['covered']}[/bold]/{summary['total']} {'changed ' if since else ''}files fully covered  |  "
+            f"[yellow]{summary['partial']}[/yellow] in progress  |  "
+            f"[dim]{summary['not_started']}[/dim] not started",
             title="[bold]Knowledge Coverage[/bold]",
-            subtitle=f"{fully_pct:.0f}% complete",
+            subtitle=f"{summary['percent']:.0f}% complete",
             border_style="blue",
         )
     )
@@ -108,13 +91,13 @@ def coverage(
     # Files already at threshold drop out — nothing to study there.
     if queue > 0:
         candidates = sorted(
-            ((f, golden_map.get(f, 0)) for f in trackable if golden_map.get(f, 0) < target[f]),
-            key=lambda fg: (fg[1], fg[0]),
+            (r for r in files if not r["covered"]),
+            key=lambda r: (r["golden"], r["file_path"]),
         )[:queue]
         if candidates:
             body = "\n".join(
-                f"  [bold]{i}.[/bold] {f}  [dim]({n}/{target[f]} golden)[/dim]"
-                for i, (f, n) in enumerate(candidates, 1)
+                f"  [bold]{i}.[/bold] {r['file_path']}  [dim]({r['golden']}/{r['target']} golden)[/dim]"
+                for i, r in enumerate(candidates, 1)
             )
             console.print()
             console.print(
@@ -135,13 +118,13 @@ def coverage(
         table.add_column("Golden", justify="center", width=8)
         table.add_column("Progress", width=20)
 
-        for f, n in sorted(fully_covered):
-            bar = _progress_str(n, target[f])
-            table.add_row(f, f"[green]{n}/{target[f]}[/green]", bar)
+        for f, n, tgt in sorted(fully_covered):
+            bar = _progress_str(n, tgt)
+            table.add_row(f, f"[green]{n}/{tgt}[/green]", bar)
 
-        for f, n in sorted(partial, key=lambda x: x[1], reverse=True):
-            bar = _progress_str(n, target[f])
-            table.add_row(f, f"[yellow]{n}/{target[f]}[/yellow]", bar)
+        for f, n, tgt in sorted(partial, key=lambda x: x[1], reverse=True):
+            bar = _progress_str(n, tgt)
+            table.add_row(f, f"[yellow]{n}/{tgt}[/yellow]", bar)
 
         console.print()
         console.print(table)
@@ -164,7 +147,7 @@ def coverage(
     print_update_nudge()
 
     if check:
-        needs_review = sorted(f for f in trackable if golden_map.get(f, 0) < target[f])
+        needs_review = report["needs_review"]
         if needs_review:
             scope = f" --since {since}" if since else ""
             console.print(
