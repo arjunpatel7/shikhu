@@ -229,9 +229,7 @@ def no_trackable_files_hint(
 
     def matching(*args: str) -> list[str]:
         return [
-            f
-            for f in _git_lines("ls-files", *args, cwd=cwd)
-            if any(f.endswith(e) for e in ext_set)
+            f for f in _git_lines("ls-files", *args, cwd=cwd) if any(f.endswith(e) for e in ext_set)
         ]
 
     tracked = matching()

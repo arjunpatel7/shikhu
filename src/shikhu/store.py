@@ -41,6 +41,7 @@ def get_db_path(repo_root: Path | str | None = None) -> str:
         return str(DB_PATH)
     return os.path.join(os.getcwd(), "coverage.db")
 
+
 # Quiz sampling bias: lower weight = higher pick probability (sorts earlier on RANDOM*weight).
 SEED_BIAS_RECENT_DAYS = 14
 SEED_WEIGHT_RECENT = 1

@@ -68,8 +68,12 @@ def coverage(
             console.print(no_trackable_files_hint(extensions))
         return
 
-    fully_covered = [(r["file_path"], r["golden"], r["target"]) for r in files if r["status"] == "covered"]
-    partial = [(r["file_path"], r["golden"], r["target"]) for r in files if r["status"] == "partial"]
+    fully_covered = [
+        (r["file_path"], r["golden"], r["target"]) for r in files if r["status"] == "covered"
+    ]
+    partial = [
+        (r["file_path"], r["golden"], r["target"]) for r in files if r["status"] == "partial"
+    ]
     no_coverage = [r["file_path"] for r in files if r["status"] == "none"]
     large = report["large_files"]
     summary = report["summary"]
