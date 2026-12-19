@@ -116,4 +116,5 @@ Do **not** auto-launch the quiz. Quizzing is a separate intentional act.
 - Concise. This is a tutoring session, not a lecture.
 - Cite `path:line` whenever you reference code so the user can jump there in their editor.
 - Never invent behavior the code doesn't show — if unsure, say so and read the relevant file.
+- **Visuals (when helpful or requested):** When walking through a data flow, state machine, or architecture — or when the user asks for a visual — draw a clear diagram instead of a wall of text. Prefer a compact interactive HTML/UI widget if your environment supports it; otherwise use Mermaid or clean ASCII.
 - If the user edits the file during the session, flag it: the summary and questions for this file will go stale and `shikhu refresh` will need to run.

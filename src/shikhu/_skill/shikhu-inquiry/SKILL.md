@@ -86,6 +86,11 @@ Rules:
   related" carries the same information without the noise.
 - If the packet's top file looks wrong to you after reading it, say so and name the file you
   think is actually right. You have the source; the packet only had summaries.
+- **Visuals (when helpful or requested):** When explaining an architecture, data flow, or
+  before/after mechanism — or whenever the user asks for a visual — include a clear diagram
+  instead of a wall of text. If your environment supports interactive HTML/UI widgets, prefer a
+  compact interactive diagram; otherwise use a clean Mermaid or ASCII diagram with concrete
+  examples.
 
 ## 3. Ask the confirm — one line, at the end
 

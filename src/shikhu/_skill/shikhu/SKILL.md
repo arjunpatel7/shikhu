@@ -35,7 +35,9 @@ from the question with `shikhu generate-from-study <file>`), and run `shikhu qui
 
 | Command | What it does |
 |---|---|
-| `shikhu quiz [--n 5] [--file F] [--since main]` | Take a quiz. After each answer, rate it `g`/`b`/`s` |
+| `shikhu quiz [--n 5] [--file F] [--since main]` | Take a quiz. After each answer, rate it `g`/`b`/`s` (`--json` for external UIs) |
+| `shikhu answer <id> <choice> [--accept\|--reject]` | Grade and record one answer non-interactively (returns JSON) |
+| `shikhu-mcp` | Optional MCP App server (`uv tool install 'shikhu[mcp]'`) for side-pane & inline quizzes |
 | `shikhu coverage [--since main --check]` | Coverage report; `--check` exits 1 if a changed file needs a quiz |
 | `shikhu generate-from-study F [--since main]` | Questions on F, seeded by questions the user asked about it |
 | `shikhu refresh [--since main]` | General questions and summaries for every file (or the changed ones) |
