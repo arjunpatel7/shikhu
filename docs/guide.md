@@ -192,6 +192,9 @@ shikhu coverage --since main --check   # exit 1 if a changed file has no fresh g
 | `shikhu quiz --n 10` | Quiz with 10 questions |
 | `shikhu quiz --file path.py` | Quiz on a single file |
 | `shikhu quiz --since main` | Quiz only on files changed since `main` |
+| `shikhu quiz --json [--file F] [--since main]` | Print unasked questions as JSON (no prompts, no `expected_answer`) for external UIs |
+| `shikhu answer <id> <choice> [--accept\|--reject]` | Grade and record one answer non-interactively, printing `{question_id, file_path, correct, golden, expected_answer}` JSON (`--respondent` tags non-human runs) |
+| `shikhu-mcp` | Run the optional MCP App server (`uv tool install 'shikhu[mcp]'`) for live side-pane & inline quizzes |
 | `shikhu refresh` | Staleness check, then regenerate stale questions and summaries |
 | `shikhu refresh --since main` | Generate summaries and questions only for files changed since `main` |
 | `shikhu clean` | Delete the database (asks for confirmation; `--yes` skips it) |

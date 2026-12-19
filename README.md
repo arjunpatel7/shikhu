@@ -146,6 +146,22 @@ The hook runs on your machine, against your local `coverage.db`, so it checks *y
 - `/shikhu-study <file>`: a guided walkthrough of one file.
 - `/shikhu`: how to use Shikhu itself, and what to do when a push is blocked.
 
+## Interactive Quiz UI (MCP App)
+
+Prefer taking quizzes and watching knowledge coverage update live inside your agent instead of the terminal? Install Shikhu with the optional `mcp` extra (keeps the core CLI lean):
+
+```bash
+uv tool install 'shikhu[mcp]'
+```
+
+Then register `shikhu-mcp` in your harness (or run zero-install with `uvx --from 'shikhu[mcp]' shikhu-mcp`):
+
+- **Antigravity**: Add `"shikhu": {"command": "shikhu-mcp"}` in MCP Servers settings (or `~/.gemini/config/plugins/shikhu/mcp_config.json`) to open **Shikhu** from the side-pane **`+`** menu or inline via `quiz_inline`.
+- **Claude Code**: `claude mcp add shikhu -- shikhu-mcp` (or add it to `.mcp.json`).
+- **Claude Desktop**: Add `"shikhu": {"command": "shikhu-mcp"}` under `mcpServers` in `claude_desktop_config.json`.
+
+Building your own external UI? Use `shikhu quiz --json` and `shikhu answer <id> <choice> [--accept | --reject]`.
+
 ## Privacy
 
 - Your quiz history lives in `coverage.db` in the repo, on your machine. It's gitignored.
