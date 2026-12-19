@@ -17,8 +17,12 @@ dependencies = [
     "typer>=0.26.2",
 ]
 
+[project.optional-dependencies]
+mcp = ["mcp>=1.9"]
+
 [project.scripts]
 shikhu = "shikhu.cli:app"
+shikhu-mcp = "shikhu.mcp_server:main"
 
 [build-system]
 requires = ["hatchling"]
