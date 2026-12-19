@@ -22,3 +22,19 @@ def test_generator_imports_outside_repo(tmp_path):
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_mcp_ui_html_bundled_in_package(tmp_path):
+    """Bundled MCP App HTML must load from inside the shikhu package outside the repo."""
+    code = (
+        "from importlib.resources import files; "
+        "html = files('shikhu').joinpath('_mcp_ui/app.html').read_text(encoding='utf-8'); "
+        "assert '<!doctype html>' in html.lower()"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
